@@ -43,25 +43,42 @@ export default function LoginPage() {
     setLoading(true);
 
     try {
-      const { error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await supabase.auth.signInWithPassword({
         email: cleanEmail,
         password,
       });
 
-      if (error) {
+      if (error || !data.user) {
         toast.error(
-          error.message === "Email not confirmed"
+          error?.message === "Email not confirmed"
             ? "Please verify your email before signing in."
             : "Invalid email or password. Please try again."
         );
         return;
       }
 
-      toast.success("Welcome back to FixMap!");
+      const { data: isAdmin, error: adminError } =
+        await supabase.rpc("is_fixmap_admin");
 
-      router.replace("/dashboard");
+      if (adminError) {
+        console.error("Administrator role check failed:", adminError);
+      }
+
+      const destination =
+        !adminError && isAdmin === true
+          ? "/admin"
+          : "/dashboard";
+
+      toast.success(
+        destination === "/admin"
+          ? "Welcome back, Administrator!"
+          : "Welcome back to FixMap!"
+      );
+
+      router.replace(destination);
       router.refresh();
-    } catch {
+    } catch (error) {
+      console.error("FixMap login error:", error);
       toast.error("Unable to sign in. Please try again.");
     } finally {
       setLoading(false);
