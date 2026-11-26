@@ -476,9 +476,11 @@ export async function POST(request: Request) {
     const analysis = normalizeAnalysis(parsed);
 
     return NextResponse.json({
-      success: true,
-      analysis,
-    });
+  success: true,
+  analysis,
+  model,
+  analyzedAt: new Date().toISOString(),
+});
   } catch (error) {
     console.error("FixMap image analysis error:", error);
 
