@@ -770,7 +770,7 @@ export default function ReportPage() {
                       ) : (
                         <>
                           <Sparkles size={16} />
-                          Analyze photos with Gemini
+                          Analyze photos with Fixmap
                           <ArrowRight size={15} />
                         </>
                       )}
