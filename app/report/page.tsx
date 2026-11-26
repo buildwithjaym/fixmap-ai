@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -16,7 +16,6 @@ import {
   ClipboardCheck,
   CloudUpload,
   Construction,
-  FileImage,
   Lightbulb,
   LoaderCircle,
   MapPin,
@@ -25,9 +24,6 @@ import {
   Sparkles,
   Trash2,
   Waves,
-  X,
-  Eye,
-  RotateCcw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
@@ -78,6 +74,8 @@ interface Analysis {
   summary: string;
   observations: string[];
   recommendation: string;
+  model?: string | null;
+  analyzedAt?: string | null;
 }
 
 const fieldClass =
@@ -89,6 +87,7 @@ export default function ReportPage() {
 
   const cameraRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
+  const submittingRef = useRef(false);
 
   const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -164,11 +163,6 @@ export default function ReportPage() {
     setAppliedAnalysis(false);
   }
 
-  function handleRetake() {
-    setAnalysis(null);
-    setAppliedAnalysis(false);
-    cameraRef.current?.click();
-  }
 
   async function handleAnalyze() {
     if (files.length === 0) {
@@ -198,8 +192,17 @@ export default function ReportPage() {
         throw new Error(result.error || "Image analysis failed.");
       }
 
-      setAnalysis(result.analysis);
-      toast.success("Photo analysis completed.");
+      if (!result.analysis || typeof result.analysis !== "object") {
+        throw new Error("The analysis response was incomplete. Please try again.");
+      }
+
+      setAnalysis({
+        ...result.analysis,
+        model: result.model ?? null,
+        analyzedAt: result.analyzedAt ?? new Date().toISOString(),
+      });
+      setAppliedAnalysis(false);
+      toast.success("Photo analysis completed. Review and apply the suggestions.");
     } catch (error) {
       toast.error(
         error instanceof Error
@@ -269,11 +272,24 @@ export default function ReportPage() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function handleSubmit() {
+    if (submittingRef.current || loading || step !== 3) return;
 
-    if (loading || step !== 3) return;
+    if (
+      title.trim().length < 5 ||
+      title.trim().length > 120 ||
+      description.trim().length < 10 ||
+      description.trim().length > 3000 ||
+      !category ||
+      latitude === null ||
+      longitude === null ||
+      files.length === 0
+    ) {
+      toast.error("Please complete all required report information.");
+      return;
+    }
 
+    submittingRef.current = true;
     setLoading(true);
 
     let reportId: string | null = null;
@@ -291,9 +307,27 @@ export default function ReportPage() {
         return;
       }
 
+      // Save the resident's report and the complete Gemini assessment
+      // in the same reports INSERT operation.
+      const aiAnalysisPayload = analysis
+        ? {
+            isInfrastructureIssue: analysis.isInfrastructureIssue,
+            category: analysis.category,
+            severity: analysis.severity,
+            confidence: analysis.confidence,
+            summary: analysis.summary,
+            observations: analysis.observations,
+            recommendation: analysis.recommendation,
+            appliedByResident: appliedAnalysis,
+            finalCategory: category,
+            finalSeverity: severity,
+          }
+        : null;
+
       const { data: report, error: reportError } = await supabase
         .from("reports")
         .insert({
+          reporter_id: user.id,
           title: title.trim(),
           description: description.trim(),
           category,
@@ -301,24 +335,42 @@ export default function ReportPage() {
           latitude,
           longitude,
           location_text: locationText.trim() || null,
+
+          // Persist Gemini's original suggestions separately from
+          // the category and severity selected by the resident.
+          ai_suggested_category: analysis?.category ?? null,
+          ai_suggested_severity: analysis?.severity ?? null,
+          ai_confidence: analysis?.confidence ?? null,
+          ai_analysis: aiAnalysisPayload,
+          ai_model: analysis?.model ?? null,
+          ai_analyzed_at: analysis?.analyzedAt ?? null,
         })
         .select("id")
         .single();
 
       if (reportError || !report) {
-        throw new Error(reportError?.message || "Unable to create report.");
+        console.error("Supabase report insert error:", reportError);
+        throw new Error(
+          reportError?.message || "Unable to create your report."
+        );
       }
 
       reportId = report.id;
 
-      for (const file of files) {
-        const extensions: Record<string, string> = {
-          "image/jpeg": "jpg",
-          "image/png": "png",
-          "image/webp": "webp",
-        };
+      const extensions: Record<string, string> = {
+        "image/jpeg": "jpg",
+        "image/png": "png",
+        "image/webp": "webp",
+      };
 
-        const fileName = `${crypto.randomUUID()}.${extensions[file.type]}`;
+      for (const file of files) {
+        const extension = extensions[file.type];
+
+        if (!extension) {
+          throw new Error(`Unsupported photograph format: ${file.name}`);
+        }
+
+        const fileName = `${crypto.randomUUID()}.${extension}`;
         const path = `${user.id}/${report.id}/${fileName}`;
 
         const { error: uploadError } = await supabase.storage
@@ -344,7 +396,9 @@ export default function ReportPage() {
           });
 
         if (mediaError) {
-          throw new Error(`Unable to save photo information: ${mediaError.message}`);
+          throw new Error(
+            `Unable to save photo information: ${mediaError.message}`
+          );
         }
       }
 
@@ -352,7 +406,7 @@ export default function ReportPage() {
       router.replace("/dashboard");
       router.refresh();
     } catch (error) {
-      console.error("FixMap report submission:", error);
+      console.error("FixMap report submission error:", error);
 
       if (uploadedPaths.length > 0) {
         const { error: cleanupError } = await supabase.storage
@@ -366,7 +420,7 @@ export default function ReportPage() {
 
       if (reportId) {
         toast.error(
-          `Report ${reportId} was created, but its submission was incomplete. Please contact support.`
+          "Your report record was created, but uploading its photographs was incomplete. Please check your reports before submitting again."
         );
       } else {
         toast.error(
@@ -376,6 +430,7 @@ export default function ReportPage() {
         );
       }
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   }
@@ -452,7 +507,7 @@ export default function ReportPage() {
         </section>
 
         <form
-          onSubmit={handleSubmit}
+          onSubmit={(event) => event.preventDefault()}
           className="overflow-hidden rounded-[24px] border border-[#E8E8E1] bg-white shadow-[0_12px_40px_rgba(0,0,0,0.035)]"
         >
           <div className="p-5 sm:p-8">
@@ -734,6 +789,7 @@ export default function ReportPage() {
                   </div>
                 )}
 
+                {!analysis && (
                 <div className="mt-7 overflow-hidden rounded-2xl border border-[#E7DDBD] bg-[#FFFCF2]">
                   <div className="flex items-center gap-3 border-b border-[#EEE5CA] p-4">
                     <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#F2C230] text-[#171717]">
@@ -777,6 +833,7 @@ export default function ReportPage() {
                     </button>
                   </div>
                 </div>
+                )}
 
                 {analysis && (
                   <div className="mt-5 rounded-2xl border border-[#E7D8A8] bg-[#FFFBEE] p-4 sm:p-5">
@@ -851,16 +908,31 @@ export default function ReportPage() {
                       <button
                         type="button"
                         onClick={applySuggestion}
-                        className="mt-5 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#171717] px-4 text-xs font-bold text-white transition-colors hover:bg-[#333]"
+                        disabled={appliedAnalysis}
+                        className={`mt-5 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-bold transition-colors ${
+                          appliedAnalysis
+                            ? "cursor-default bg-[#EAF5ED] text-[#247344]"
+                            : "bg-[#171717] text-white hover:bg-[#333]"
+                        }`}
                       >
-                        {appliedAnalysis ? "Suggestions applied" : "Apply AI suggestions"}
-                        <CheckCircle2 size={15} />
+                        {appliedAnalysis ? (
+                          <>
+                            <CheckCircle2 size={17} />
+                            Suggestions applied to your report
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle2 size={17} />
+                            Apply AI suggestions
+                          </>
+                        )}
                       </button>
                     )}
 
                     <p className="mt-3 text-[10px] leading-5 text-[#85857D]">
-                      Review and edit the suggested category and severity.
-                      AI confidence is not a measure of official report accuracy.
+                      {appliedAnalysis
+                        ? "Your report category and severity have been updated. You can still review or change them in the Details step."
+                        : "Apply these suggestions to update your report category and severity. You can review or edit them before submitting. AI confidence is not official verification."}
                     </p>
                   </div>
                 )}
@@ -1049,7 +1121,8 @@ export default function ReportPage() {
               </button>
             ) : (
               <button
-                type="submit"
+                type="button"
+                onClick={handleSubmit}
                 disabled={loading}
                 className="flex min-h-[49px] items-center justify-center gap-2 rounded-xl bg-[#F2C230] px-7 text-xs font-extrabold text-[#171717] transition-all hover:bg-[#E6B51F] disabled:cursor-not-allowed disabled:opacity-60"
               >
