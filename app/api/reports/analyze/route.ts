@@ -386,7 +386,7 @@ export async function POST(request: Request) {
 
     const apiKey = process.env.GEMINI_API_KEY;
     const model =
-      process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
+      process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash";
 
     if (!apiKey) {
       return NextResponse.json(
