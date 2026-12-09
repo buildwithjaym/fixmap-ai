@@ -146,7 +146,7 @@ export default function AdminReportTable({
 
                   <td className="px-6 py-4 text-right">
                     <Link
-                      href={`/admin/reports/${report.id}`}
+                      href={`/admin/reports?report=${report.id}`}
                       className="inline-flex items-center gap-1 rounded-lg border border-[#EAEAE3] px-3 py-2 text-[10px] font-bold text-[#55554F] transition-colors hover:border-[#D6A817] hover:bg-[#FFF9E9] hover:text-[#92700D]"
                     >
                       Review

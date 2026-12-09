@@ -234,8 +234,10 @@ function Modal({
 
 export default function ReportsTable({
   reports: initialReports,
+  initialReportId = null,
 }: {
   reports: ManagedReport[];
+  initialReportId?: string | null;
 }) {
   const router = useRouter();
 
@@ -246,7 +248,11 @@ export default function ReportsTable({
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [sortOrder, setSortOrder] = useState("newest");
 
-  const [selected, setSelected] = useState<ManagedReport | null>(null);
+  const [selected, setSelected] = useState<ManagedReport | null>(() =>
+    initialReportId
+      ? initialReports.find((report) => report.id === initialReportId) ?? null
+      : null
+  );
   const [editing, setEditing] = useState<ManagedReport | null>(null);
   const [newStatus, setNewStatus] = useState<ReportStatus>("under_review");
   const [note, setNote] = useState("");
@@ -944,8 +950,8 @@ export default function ReportsTable({
 
             <div className="rounded-xl bg-[#FFF9E9] p-3">
               <p className="text-[10px] leading-5 text-[#92700D]">
-                This update will be recorded in the report's status history.
-                The resident's report details will remain unchanged.
+                This update will be recorded in the report&apos;s status history.
+                The resident&apos;s report details will remain unchanged.
               </p>
             </div>
 

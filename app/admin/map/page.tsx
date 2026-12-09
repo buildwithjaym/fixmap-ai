@@ -84,6 +84,10 @@ async function MapContent() {
               .createSignedUrl(item.storage_path, 3600);
 
           if (signedError || !signedImage?.signedUrl) {
+            console.error(
+              `Unable to sign report photo at "${item.storage_path}" (report ${item.report_id}):`,
+              signedError?.message ?? "No signed URL was returned."
+            );
             return null;
           }
 

@@ -27,8 +27,17 @@ function ReportsLoading() {
   );
 }
 
-async function ReportsContent() {
+async function ReportsContent({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   await connection();
+
+  const params = await searchParams;
+
+  const requestedReportId =
+    typeof params.report === "string" ? params.report : null;
 
   const supabase = await createClient();
 
@@ -117,17 +126,80 @@ async function ReportsContent() {
   const profiles = profilesResult.data ?? [];
   const history = historyResult.data ?? [];
 
-  const signedResult = media.length
-    ? await supabase.storage
-        .from("report-photos")
-        .createSignedUrls(
-          media.map((item) => item.storage_path),
-          3600
-        )
-    : { data: [], error: null };
+  // Sign each photograph on its own. Supabase's batch createSignedUrls() call
+  // reports failures per object but does not surface them through the
+  // top-level `error`, so a denied/missing object silently became
+  // url = null and rendered as "Image unavailable" with nothing in the logs.
+  // Signing individually keeps the healthy photographs visible and records
+  // the exact reason for the ones that cannot be signed.
+  const signedUrlMap = new Map<string, string | null>();
 
-  if (signedResult.error) {
-    console.error("Report image signing error:", signedResult.error);
+  if (media.length > 0) {
+    const photoBucket = supabase.storage.from("report-photos");
+    const chunkSize = 10;
+
+    for (let start = 0; start < media.length; start += chunkSize) {
+      const chunk = media.slice(start, start + chunkSize);
+
+      const signatures = await Promise.all(
+        chunk.map(async (item) => {
+          if (!item.storage_path) {
+            console.error(
+              `Report photo ${item.id} (report ${item.report_id}) has no storage path.`
+            );
+            return { mediaId: item.id, url: null };
+          }
+
+          try {
+            const { data: signed, error: signedError } =
+              await photoBucket.createSignedUrl(item.storage_path, 3600);
+
+            if (signedError || !signed?.signedUrl) {
+              console.error(
+                `Unable to sign report photo ${item.id} at "${item.storage_path}":`,
+                signedError?.message ?? "No signed URL was returned."
+              );
+              return { mediaId: item.id, url: null };
+            }
+
+            return { mediaId: item.id, url: signed.signedUrl };
+          } catch (signError) {
+            // A transport-level failure (for example "fetch failed") is worth
+            // one retry before the photograph is marked unavailable.
+            try {
+              const retry = await photoBucket.createSignedUrl(
+                item.storage_path,
+                3600
+              );
+
+              if (!retry.error && retry.data?.signedUrl) {
+                return { mediaId: item.id, url: retry.data.signedUrl };
+              }
+
+              console.error(
+                `Unable to sign report photo ${item.id} at "${item.storage_path}" after retry:`,
+                retry.error?.message ?? "No signed URL was returned."
+              );
+            } catch (retryError) {
+              console.error(
+                `Unable to sign report photo ${item.id} at "${item.storage_path}" after retry:`,
+                retryError
+              );
+            }
+
+            console.error(
+              `Original signing error for report photo ${item.id}:`,
+              signError
+            );
+            return { mediaId: item.id, url: null };
+          }
+        })
+      );
+
+      signatures.forEach((signature) => {
+        signedUrlMap.set(signature.mediaId, signature.url);
+      });
+    }
   }
 
   const profileMap = new Map(
@@ -136,7 +208,7 @@ async function ReportsContent() {
 
   const mediaMap = new Map<string, ManagedReport["media"]>();
 
-  media.forEach((item, index) => {
+  media.forEach((item) => {
     const existing = mediaMap.get(item.report_id) ?? [];
 
     existing.push({
@@ -145,7 +217,7 @@ async function ReportsContent() {
       mime_type: item.mime_type,
       file_size_bytes: Number(item.file_size_bytes),
       created_at: item.created_at,
-      url: signedResult.data?.[index]?.signedUrl ?? null,
+      url: signedUrlMap.get(item.id) ?? null,
     });
 
     mediaMap.set(item.report_id, existing);
@@ -245,15 +317,22 @@ async function ReportsContent() {
         ))}
       </section>
 
-      <ReportsTable reports={reports} />
+      <ReportsTable
+        reports={reports}
+        initialReportId={requestedReportId}
+      />
     </div>
   );
 }
 
-export default function AdminReportsPage() {
+export default function AdminReportsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   return (
     <Suspense fallback={<ReportsLoading />}>
-      <ReportsContent />
+      <ReportsContent searchParams={searchParams} />
     </Suspense>
   );
 }
